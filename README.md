@@ -131,6 +131,12 @@ X is a **diameter**, so every radial distance is `X / 2`. Angles are
 
 MIT © 2026 Phrak Raksa — see [LICENSE](LICENSE).
 
+## Keywords
+
+tool nose radius compensation · TNRC · G41 / G42 equivalent · imaginary tool tip · tip-point programming ·
+CNC lathe · turning · boring · G-code · Fanuc · Siemens Sinumerik · DMG MORI NLX · cutter compensation ·
+contour offset · CAD/CAM · Python · CNC education · TVET · Khmer
+
 ---
 
 ## ខ្មែរ
@@ -218,3 +224,8 @@ X ជា **អង្កត់ផ្ចិត** ដូច្នេះចម្ង
 ### License
 
 MIT © 2026 Phrak Raksa — មើល [LICENSE](LICENSE)
+
+### ពាក្យគន្លឹះ
+
+ការគណនា nose radius · tool nose radius compensation · G41 / G42 · ចុង tool ស្រមើស្រមៃ · ម៉ាស៊ីនក្រឡឹង CNC ·
+ក្រឡឹង · G-code · Fanuc · Siemens · ការអប់រំ CNC · TVET
