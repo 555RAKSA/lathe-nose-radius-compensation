@@ -18,6 +18,13 @@ Method
      LTA / ATL: tangent point of the offset line on the offset arc
      ATA: crossing of the two offset circles (law of cosines)
   3. tool centre -> tool tip:  OD  X - 2R, Z - R      ID  X + 2R, Z - R
+     (offset only mode, tip=False: step 3 is skipped, output = offset path of Offs)
+  0. before step 1 (Cal to / Cal with): a line between two concave corners collapses at
+     d_crit = L / (tan(a1 / 2) + tan(a2 / 2)); when d_crit <= Offs it is removed and its neighbours are
+     joined at their crossing, repeated until safe (a WARNING is given for each one)
+  KILL (offset_kill.py, kill=True): the same for arcs and corner rolls at the offset level: an element whose
+     remaining length / sweep reaches 0 is KILLed at its d_crit (first event first), neighbours re-joined,
+     until safe; arcs over 180 deg are split; a self check warns NOT SAFE if the path is still too close
 
 Angles: _An = atan2(dX/2, dZ) in degrees (0 = +Z, 90 = +X).  X values are diameters.
 Limits: arcs up to 180 deg (R is always positive);  a concave arc with R <= Offs is cut as a line.
@@ -34,9 +41,11 @@ def fmt(v):
 
 
 class NoseComp:
-    def __init__(self, mode="OD", nose=0.8, alw=0.0):
+    def __init__(self, mode="OD", nose=0.8, alw=0.0, tip=True, kill=True):
         self.mode = mode                               # "OD" or "ID"
         self.tip = nose                                # nose radius (tip shift)
+        self.cal_tip = tip                             # False = offset only (tool centre path, no step 3)
+        self.kill = kill                               # True = KILL elements that a large offset makes vanish
         off = nose + alw                               # offset of the tool centre from the contour
         self._NR = off if mode == "OD" else -off       # ID: offset to the other side
         self._OFF = off
@@ -61,6 +70,72 @@ class NoseComp:
             c['G'], c['R'] = 1, 0
         return c
 
+    # ---------- Cal to / Cal with: short segment in a concave corner ----------
+    def _unit(self, a, b):
+        """unit direction (dz, dr) from point a to point b (r = X / 2) and length"""
+        dz, dr = b['Z'] - a['Z'], (b['X'] - a['X']) / 2
+        L = math.hypot(dz, dr)
+        return (dz / L, dr / L, L) if L > 1e-12 else (0.0, 0.0, 0.0)
+
+    def _shrink(self, d1, d2):
+        """how much the offset path gets shorter at the corner d1 -> d2 per 1 mm of offset
+        (= tan(half turn angle)); > 0 concave corner, <= 0 convex corner"""
+        s = 1 if self._NR > 0 else -1                                      # OD / ID side
+        n2 = (s * d2[1], -s * d2[0])                                       # normal of the 2nd line (tool side)
+        c = d1[0] * d2[0] + d1[1] * d2[1]
+        if 1 + c < 1e-9:                                                   # turn back 180 deg
+            return 0.0
+        return -(n2[0] * d1[0] + n2[1] * d1[1]) / (1 + c)
+
+    def collapse_short(self, cmds, start_angle):
+        """A line gets shorter by Offs * tan(half angle) at each concave corner (longer at a convex one)
+        and becomes a point at  d_crit = L / (tan(a1 / 2) + tan(a2 / 2)).
+        Cal to d_crit -> the segment is gone -> Cal with the rest = remove it from the contour, join the
+        two neighbour lines at their crossing, and check again until safe (no segment collapses).
+        Line - line - line only. The start uses the edge before it (start_angle); the end is checked in LTL.
+        Lines in one straight row are joined first (no corner there)."""
+        self.warnings = []
+        a = math.radians(start_angle)                                      # virtual edge before the start
+        cmds = [dict(G=1, X=cmds[0]['X'] - 2 * math.sin(a), Z=cmds[0]['Z'] - math.cos(a), R=0)] + cmds
+        k = 2
+        while k < len(cmds) - 1:                                           # straight row: drop the middle point
+            d0, d1 = self._unit(cmds[k - 1], cmds[k]), self._unit(cmds[k], cmds[k + 1])
+            if cmds[k]['G'] == 1 and cmds[k + 1]['G'] == 1 and d0[2] and d1[2] and \
+                    abs(d0[0] * d1[1] - d0[1] * d1[0]) < 1e-9 and d0[0] * d1[0] + d0[1] * d1[1] > 0:
+                del cmds[k]
+            else:
+                k += 1
+        while True:
+            best = None
+            for k in range(2, len(cmds) - 1):                              # segment k = cmds[k-1] -> cmds[k]
+                if cmds[k - 1]['G'] != 1 or cmds[k]['G'] != 1 or cmds[k + 1]['G'] != 1:
+                    continue
+                d0 = self._unit(cmds[k - 2], cmds[k - 1])
+                d1 = self._unit(cmds[k - 1], cmds[k])
+                d2 = self._unit(cmds[k], cmds[k + 1])
+                if d0[2] == 0 or d1[2] == 0 or d2[2] == 0:
+                    continue
+                t = self._shrink(d0, d1) + self._shrink(d1, d2)
+                if t <= 0:                                                 # does not get shorter
+                    continue
+                dcrit = d1[2] / t
+                if dcrit <= self._OFF + 1e-9 and (best is None or dcrit < best[1]):
+                    best = (k, dcrit, d0, d1, d2)
+            if best is None:
+                return cmds[1:]                                            # safe (virtual edge removed)
+            k, dcrit, d0, d1, d2 = best
+            a, b = cmds[k - 1], cmds[k]                                    # crossing of line k-1 and line k+1
+            den = d0[0] * d2[1] - d0[1] * d2[0]
+            if abs(den) < 1e-12:                                           # parallel neighbours: cannot join
+                return cmds[1:]
+            t = ((b['Z'] - a['Z']) * d2[1] - (b['X'] - a['X']) / 2 * d2[0]) / den
+            z, x = a['Z'] + t * d0[0], a['X'] + 2 * t * d0[1]
+            self.warnings.append(
+                f"OFFSET CORNER Z{fmt(b['Z'])} X{fmt(b['X'])}: SEGMENT {d1[2]:.3f} COLLAPSES AT OFFSET "
+                f"{dcrit:.3f}, OFFSET {self._OFF:.3f}: SHARP CORNER X{fmt(x)} Z{fmt(z)}")
+            cmds[k - 1] = dict(a, X=x, Z=z)
+            del cmds[k]
+
     # ---------- corner types ----------
     def LTL(self, last):
         r3 = (self._AN - self._OAN) / 2                                    # half angle between the lines
@@ -69,10 +144,24 @@ class NoseComp:
         vec = self._AN - 90 - r3                                            # bisector direction
         out = [(1, self._OX + 2 * lff * math.sin(math.radians(vec)),
                 self._OZ + lff * math.cos(math.radians(vec)), 0)]
-        if last:                                                            # end point: normal offset
+        if last and self._end_ok():                                         # end point: normal offset
             out.append((1, self._X + 2 * self._NR * math.sin(math.radians(self._AN - 90)),
                         self._Z + self._NR * math.cos(math.radians(self._AN - 90)), 0))
         return out
+
+    def _end_ok(self):
+        """last line after a concave corner: shorter than Offs * tan(half angle) -> its normal offset end
+        would go back (Cal to the corner only): end at the corner point, no end move"""
+        d1 = self._unit({'X': self._OOX, 'Z': self._OOZ}, {'X': self._OX, 'Z': self._OZ})
+        d2 = self._unit({'X': self._OX, 'Z': self._OZ}, {'X': self._X, 'Z': self._Z})
+        if d1[2] == 0 or d2[2] == 0:
+            return True
+        t = self._shrink(d1, d2)
+        if t > 0 and d2[2] <= self._OFF * t + 1e-9:
+            self.warnings.append(f"END SEGMENT {d2[2]:.3f} COLLAPSES AT OFFSET {d2[2] / t:.3f}, "
+                                 f"OFFSET {self._OFF:.3f}: PATH ENDS AT THE CORNER")
+            return False
+        return True
 
     def LTA(self, last):
         if self._RFF < 0:
@@ -136,13 +225,29 @@ class NoseComp:
         return out
 
     # ---------- fallbacks: offsets do not meet -> roll around the corner (arc R = offset) ----------
+    def arc_start_offset(self):
+        """start point of this arc's offset: on the offset circle (centre, radius RFF), on the ray centre -> start"""
+        a = math.atan2((self._OX - self._I) / 2, self._OZ - self._K)
+        return self._I + 2 * abs(self._RFF) * math.sin(a), self._K + abs(self._RFF) * math.cos(a)
+
+    def arc_end_dir(self):
+        """travel direction (deg, same as _AN) at the end of the previous arc"""
+        a = math.degrees(math.atan2((self._OX - self._OI) / 2, self._OZ - self._OK))   # centre -> end
+        return (a + 90 if self._OG == 3 else a - 90) % 360
+
+    def roll_g(self, x1, z1, din):
+        """roll-around arc goes forward round the corner (the side the tool was travelling to):
+        G3 = CCW in the Z-right / radius-up view, G2 = CW"""
+        vz, vr = z1 - self._OZ, (x1 - self._OX) / 2                         # corner -> roll start
+        dz, dr = math.cos(math.radians(din)), math.sin(math.radians(din))  # travel direction
+        return 3 if vz * dr - vr * dz > 0 else 2
+
     def fallback_LA(self, last):
         x1 = self._OX + 2 * self._NR * math.sin(math.radians(self._OAN - 90))
         z1 = self._OZ + self._NR * math.cos(math.radians(self._OAN - 90))
-        a = math.atan2((self._I - self._OX) / 2, self._K - self._OZ)
-        x2, z2 = self._OX + 2 * self._NR * math.sin(a), self._OZ + self._NR * math.cos(a)
+        x2, z2 = self.arc_start_offset()
         b = math.atan2((self._X - self._I) / 2, self._Z - self._K)
-        out = [(1, x1, z1, 0), (3 if self._G == 2 else 2, x2, z2, abs(self._NR))]
+        out = [(1, x1, z1, 0), (self.roll_g(x1, z1, self._OAN), x2, z2, abs(self._NR))]
         if last:
             out.append((self._G, self._I + 2 * self._RFF * math.sin(b), self._K + self._RFF * math.cos(b), self._RFF))
         return out
@@ -152,7 +257,7 @@ class NoseComp:
         x1, z1 = self._OI + 2 * self._ORFF * math.sin(a), self._OK + self._ORFF * math.cos(a)
         x2 = self._OX + 2 * self._NR * math.sin(math.radians(self._AN - 90))
         z2 = self._OZ + self._NR * math.cos(math.radians(self._AN - 90))
-        out = [(self._OG, x1, z1, self._ORFF), (3 if self._OG == 2 else 2, x2, z2, abs(self._NR))]
+        out = [(self._OG, x1, z1, self._ORFF), (self.roll_g(x1, z1, self.arc_end_dir()), x2, z2, abs(self._NR))]
         if last:
             out.append((1, r13, r14, 0))
         return out
@@ -160,9 +265,8 @@ class NoseComp:
     def fallback_AA(self, last, r14, r15):
         a = math.atan2((self._OX - self._OI) / 2, self._OZ - self._OK)
         x1, z1 = self._OI + 2 * self._ORFF * math.sin(a), self._OK + self._ORFF * math.cos(a)
-        b = math.atan2((self._I - self._OX) / 2, self._K - self._OZ)
-        x2, z2 = self._OX + 2 * self._NR * math.sin(b), self._OZ + self._NR * math.cos(b)
-        out = [(self._OG, x1, z1, self._ORFF), (3 if self._OG == 2 else 2, x2, z2, abs(self._NR))]
+        x2, z2 = self.arc_start_offset()
+        out = [(self._OG, x1, z1, self._ORFF), (self.roll_g(x1, z1, self.arc_end_dir()), x2, z2, abs(self._NR))]
         if last:
             out.append((self._G, r14, r15, self._RFF))
         return out
@@ -175,9 +279,21 @@ class NoseComp:
         cmds = [self.clean(dict(c)) for c in cmds]
         self._G, self._X, self._Z, self._RAD, self._RFF, self._I, self._K = 1, 0, 0, 0, 0, 0, 0
         self._AN = (90 if self.mode == "OD" else 270) if start_angle is None else start_angle
+        cmds = self.collapse_short(cmds, self._AN)                         # Cal to / Cal with, until safe
+        if self.kill and self._OFF > 0:                                    # stage: offset with KILL (arcs too)
+            import os, sys
+            here = os.path.dirname(os.path.abspath(__file__))
+            if here not in sys.path:
+                sys.path.insert(0, here)
+            from offset_kill import kill_offset
+            blocks, kw = kill_offset(cmds, self.mode, self._OFF, self._AN)
+            self.warnings += kw
+            return [self.to_tip(b) for b in blocks]
         self._OAN = self._AN
         path = []
         for i, c in enumerate(cmds):
+            self._OOX, self._OOZ = (self._OX, self._OZ) if i > 1 else (      # point before the previous one
+                self._X - 2 * math.sin(math.radians(self._OAN)), self._Z - math.cos(math.radians(self._OAN)))
             self._OG, self._OX, self._OZ = self._G, self._X, self._Z
             self._OI, self._OK, self._ORAD, self._ORFF = self._I, self._K, self._RAD, self._RFF
             self._G, self._X, self._Z, self._RAD = c['G'], c['X'], c['Z'], c.get('R', 0)
@@ -203,8 +319,10 @@ class NoseComp:
         return [self.to_tip(b) for b in path]
 
     def to_tip(self, b):
-        """tool centre -> tool tip (programmed point)"""
+        """tool centre -> tool tip (programmed point); offset-only mode returns the centre path"""
         g, x, z, r = b
+        if not self.cal_tip:
+            return b
         if self.mode == "OD":
             return g, x - 2 * self.tip, z - self.tip, r
         return g, x + 2 * self.tip, z - self.tip, r
@@ -229,6 +347,107 @@ def ask(prompt, default=None, cast=float):
             print("  please type a number (or q to exit)")
 
 
+def parse_gcode(lines):
+    """batch G-code -> (cmds, start G, notes).  The first G0 / G1 point is the start.
+    Modal G and X / Z; comments ( ) and ; removed; N F S T M and other G words ignored; M30 / M02 = end.
+    Arcs need R (I / K not read)."""
+    import re
+    cmds, notes, g, x, z, start_g = [], [], 1, None, None, 1
+    for n, raw in enumerate(lines, 1):
+        s = re.sub(r"\(.*?\)", "", raw).split(";")[0].upper()
+        words = dict()
+        for k, v in re.findall(r"([A-Z])\s*([-+]?\d*\.?\d+)", s):
+            if k == "G" and int(float(v)) in (0, 1, 2, 3):
+                words["G"] = int(float(v))
+            elif k in "XZRIKM":
+                words[k] = float(v)
+        if words.get("M") in (30, 2):
+            break
+        if "G" in words:
+            g = words["G"]
+        if "X" not in words and "Z" not in words:
+            continue
+        if "I" in words or "K" in words:
+            notes.append(f"line {n}: I / K arc not read, use R  -> {raw.strip()}")
+            continue
+        x = words.get("X", x)
+        z = words.get("Z", z)
+        if x is None or z is None:
+            notes.append(f"line {n}: start needs both X and Z  -> {raw.strip()}")
+            continue
+        if not cmds:
+            start_g = 0 if g == 0 else 1
+            cmds.append({'G': 1, 'X': x, 'Z': z, 'R': 0})
+            continue
+        gg = 1 if g == 0 else g
+        if g == 0:
+            notes.append(f"line {n}: G0 inside the contour read as G1")
+        r = words.get("R", 0.0) if gg > 1 else 0.0
+        p = cmds[-1]
+        if gg > 1 and (r <= 0 or r < math.hypot((x - p['X']) / 2, z - p['Z']) / 2 - 1e-9):
+            notes.append(f"line {n}: arc R missing or too small (R >= half the distance)  -> {raw.strip()}")
+            continue
+        if abs(x - p['X']) < 1e-9 and abs(z - p['Z']) < 1e-9:
+            notes.append(f"line {n}: same point as before, skipped")
+            continue
+        cmds.append({'G': gg, 'X': x, 'Z': z, 'R': r})
+    return cmds, start_g, notes
+
+
+def read_batch():
+    """paste G-code lines, end with an empty line (or END); a single line with a file path reads that file"""
+    import os
+    print("Paste G-code (empty line or END = run).  Or type a .txt / .nc file path:")
+    lines = []
+    while True:
+        try:
+            l = input()
+        except EOFError:
+            break
+        if l.strip().upper() in ("", "END"):
+            if lines:
+                break
+            continue
+        if l.strip().lower() == "q" and not lines:
+            raise SystemExit
+        p = l.strip().strip('"')
+        if not lines and os.path.isfile(p):
+            with open(p, encoding="utf-8", errors="ignore") as f:
+                return f.read().splitlines()
+        lines.append(l)
+    return lines
+
+
+def batch(mode, nose, alw, cal_tip, kill=True):
+    """batch G-code input: paste the whole contour, get the whole result. returns 'r' (reset) or 'q'"""
+    comp = NoseComp(mode, nose, alw, cal_tip, kill)
+    while True:
+        print("-" * 40)
+        print(f"Mode {mode} | nose R{nose} | allowance {alw} | {'tool tip' if cal_tip else 'offset only'} | KILL {'ON' if kill else 'OFF'} | batch")
+        pan = ask("Enter _PrevAn (edge before the start)", 90.0 if mode == "OD" else 270.0)
+        cmds, start_g, notes = parse_gcode(read_batch())
+        for m in notes:
+            print(f"(NOTE: {m})")
+        if len(cmds) < 2:
+            print("Need a start point and at least one element.")
+        else:
+            res = comp.run(cmds, pan)
+            print("\nBefore Offset (Original XZ) {")
+            print(f" G{start_g} X{fmt(cmds[0]['X'])} Z{fmt(cmds[0]['Z'])}")
+            for c in cmds[1:]:
+                print(" " + block(c['G'], c['X'], c['Z'], c['R']))
+            print("}")
+            print("\nAfter Offset (Compensated tip XZ) {" if cal_tip else "\nAfter Offset (Offset only, no tool tip XZ) {")
+            for i, b in enumerate(res):
+                print(" " + (f"G{start_g}" + block(*b)[2:] if i == 0 else block(*b)))
+            print("}")
+            for w in comp.warnings:
+                print(f"(WARNING: {w})")
+        again = input("\nEnter = next batch, 'r' = reset, 'q' = exit: ").strip().lower()
+        if again in ("r", "q"):
+            return again
+
+
 def main():
     while True:
         print("=" * 40)
@@ -239,15 +458,22 @@ def main():
         mode = "OD" if mode == "1" else "ID"
         nose = ask("Enter nose radius R")
         alw = ask("Enter allowance (finish stock)", 0.0)
+        out = ask("Output [1] tool tip  [2] offset only (no tool tip)", 1, int)
+        cal_tip = out != 2
+        kill = ask("KILL large offset [1] ON  [2] OFF", 1, int) != 2
+        if ask("Input [1] step by step  [2] batch G-code", 1, int) == 2:
+            if batch(mode, nose, alw, cal_tip, kill) == "q":
+                return
+            continue
         x1 = ask("Enter start X1")
         z1 = ask("Enter start Z1")
         pan = ask("Enter _PrevAn (edge before the start)", 90.0 if mode == "OD" else 270.0)
         cmds = [{'G': 1, 'X': x1, 'Z': z1, 'R': 0}]
-        comp = NoseComp(mode, nose, alw)
+        comp = NoseComp(mode, nose, alw, cal_tip, kill)
         g = 1
         while True:
             print("-" * 40)
-            print(f"Mode {mode} | nose R{nose} | allowance {alw} | from X{fmt(cmds[-1]['X'])} Z{fmt(cmds[-1]['Z'])}")
+            print(f"Mode {mode} | nose R{nose} | allowance {alw} | {'tool tip' if cal_tip else 'offset only'} | KILL {'ON' if kill else 'OFF'} | from X{fmt(cmds[-1]['X'])} Z{fmt(cmds[-1]['Z'])}")
             g = ask("Next element G1 / G2 / G3", g, int)
             if g not in (1, 2, 3):
                 print("G must be 1, 2 or 3")
@@ -266,10 +492,12 @@ def main():
             for c in cmds[1:]:
                 print(" " + block(c['G'], c['X'], c['Z'], c['R']))
             print("}")
-            print("\nAfter Offset (Compensated tip XZ) {")
+            print("\nAfter Offset (Compensated tip XZ) {" if cal_tip else "\nAfter Offset (Offset only, no tool tip XZ) {")
             for b in tip:
                 print(" " + block(*b))
             print("}")
+            for w in comp.warnings:
+                print(f"(WARNING: {w})")
 
             again = input("\nEnter = next element, 'u' = undo last, 'r' = reset, 'q' = exit: ").strip().lower()
             if again == "u" and len(cmds) > 1:
