@@ -1,7 +1,7 @@
 # Lathe Nose Radius Compensation
 
 **English** · [ខ្មែរ](#ខ្មែរ)
-
+**▶ [Live demo (try it in the browser)](https://555raksa.github.io/lathe-nose-radius-compensation/)**
 A small Python program that turns a finished lathe contour (from the drawing) into a **tool-tip program**
 that already includes the **tool nose radius compensation** — no G41 / G42 needed on the machine.
 
