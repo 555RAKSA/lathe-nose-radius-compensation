@@ -177,6 +177,10 @@ arcs and corner rolls).
   still safe, so a little material can stay at the open end.
 - **Always check the program on the machine (dry run / single block) before cutting.**
 
+## Changes and contributing
+
+[CHANGELOG](CHANGELOG.md) (versions) · [CONTRIBUTING](CONTRIBUTING.md) (how to report a bug or add a case).
+
 ## License
 
 MIT © 2026 Phrak Raksa — see [LICENSE](LICENSE).
@@ -299,6 +303,10 @@ X ជា **អង្កត់ផ្ចិត** ដូច្នេះចម្ង
 - KILL ធ្វើសម្រាប់ contour ក្រឡឹង (Z ដើរទិសតែមួយ)។ ពេល element ចុងក្រោយត្រូវ KILL ផ្លូវឈប់នៅកន្លែងដែលនៅ safe
   ដូច្នេះអាចសល់ material បន្តិចនៅចុង
 - **ត្រូវពិនិត្យ program លើម៉ាស៊ីន (dry run / single block) ជានិច្ច មុនពេលកាត់ពិត**
+
+### ការផ្លាស់ប្ដូរ និងការចូលរួម
+
+[CHANGELOG](CHANGELOG.md) (version នីមួយៗ) · [CONTRIBUTING](CONTRIBUTING.md) (របៀបរាយការណ៍ bug ឬផ្ញើ case)។
 
 ### License
 
