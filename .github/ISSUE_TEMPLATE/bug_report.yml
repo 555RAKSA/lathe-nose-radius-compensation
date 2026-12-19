@@ -1,0 +1,51 @@
+name: Bug report / រាយការណ៍ bug
+description: Wrong or unsafe output for a contour / Output ខុស ឬមិន safe សម្រាប់ contour មួយ
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! A short contour that shows the problem helps most.
+        អរគុណ! Contour ខ្លីដែលបង្ហាញបញ្ហាបាន មានប្រយោជន៍ជាងគេ។
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where / នៅឯណា
+      options:
+        - Python (nose_radius_comp.py)
+        - Live demo (browser)
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Settings / ការកំណត់
+      description: Mode OD / ID, nose R, allowance, _PrevAn, KILL ON / OFF, tip or offset only
+      placeholder: OD, nose 0.8, allowance 0, _PrevAn auto, KILL ON, tool tip
+    validations:
+      required: true
+  - type: textarea
+    id: contour
+    attributes:
+      label: Contour G-code (input) / Contour ដែលបញ្ចូល
+      render: gcode
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: Output you got (with WARNING / NOTE lines) / Output ដែលទទួលបាន
+      render: gcode
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Output you expected, and from where / Output ដែលរំពឹង និងប្រភព
+      description: CAM program, drawing check, hand calculation ... / CAM, ពិនិត្យលើគំនូរ, គណនាដោយដៃ ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Python version or browser / Version Python ឬ browser
