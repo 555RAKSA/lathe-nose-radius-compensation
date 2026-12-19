@@ -1,7 +1,9 @@
 # Lathe Nose Radius Compensation
 
 **English** · [ខ្មែរ](#ខ្មែរ)
+
 **▶ [Live demo (try it in the browser)](https://555raksa.github.io/lathe-nose-radius-compensation/)**
+
 A small Python program that turns a finished lathe contour (from the drawing) into a **tool-tip program**
 that already includes the **tool nose radius compensation** — no G41 / G42 needed on the machine.
 
@@ -188,6 +190,8 @@ contour offset · large offset · swallowtail / loop removal · CAD/CAM · Pytho
 ---
 
 ## ខ្មែរ
+
+**▶ [សាកល្បងផ្ទាល់ក្នុង browser (Live demo)](https://555raksa.github.io/lathe-nose-radius-compensation/)**
 
 កម្មវិធី Python តូចមួយ ដែលបំប្លែង contour របស់គំនូរ (ការងារក្រឡឹង) ទៅជា **program តាមចុង tool (tip point)**
 ដែលបានគិត **nose radius compensation** រួចហើយ — មិនចាំបាច់ប្រើ G41 / G42 លើម៉ាស៊ីនទេ។
